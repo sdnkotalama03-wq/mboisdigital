@@ -1,0 +1,8 @@
+{
+  "name": "MBOIS Digital — Disdikbud Kota Malang",
+  "description": "Media Belajar Optimal, Inovatif, dan Sinergis — Pusat database dan katalog Digitalisasi Pembelajaran Dinas Pendidikan dan Kebudayaan Kota Malang.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
