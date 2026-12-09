@@ -14,15 +14,12 @@ import { BantuanPayload, SopPayload } from './components/SatpenManualInputs';
 import { SatpenPortalView, SatpenProfileUpdate } from './components/SatpenPortalView';
 import { ToastContainer } from './components/ToastContainer';
 import {
-  LOCAL_DB_KEY,
+  DEFAULT_APPS_SCRIPT_URL,
+  createInitialDatabase,
   fetchFromAppsScript,
   generateRecordId,
-  getSavedScriptUrl,
-  loadLocalDatabase,
+  getActiveScriptUrl,
   postToAppsScript,
-  resetLocalDatabase,
-  saveLocalDatabase,
-  saveScriptUrl,
 } from './services/sheetsApi';
 import {
   AppSettings,
@@ -47,8 +44,8 @@ const ADMIN_SESSION_KEY = 'mbois_admin_session_active';
 
 export default function App() {
   const [route, setRoute] = useState<PageRoute>('home');
-  const [scriptUrl, setScriptUrl] = useState<string>(() => getSavedScriptUrl());
-  const [db, setDb] = useState<DatabaseState>(() => loadLocalDatabase());
+  const [scriptUrl, setScriptUrl] = useState<string>(() => getActiveScriptUrl());
+  const [db, setDb] = useState<DatabaseState>(() => createInitialDatabase());
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -99,22 +96,10 @@ export default function App() {
     }
   }, [db.settings.app_title]);
 
-  // Initial sync if APPS_SCRIPT_URL is configured
+  // Read data via GET from online Google Apps Script Web App API
   const handleSync = useCallback(
     async (overrideUrl?: string, silent = false) => {
-      const targetUrl = (overrideUrl !== undefined ? overrideUrl : scriptUrl).trim();
-      if (!targetUrl) {
-        const local = loadLocalDatabase();
-        setDb(local);
-        if (!silent) {
-          notify(
-            'info',
-            'Data demo lokal dimuat ulang',
-            'Hubungkan URL Google Apps Script di Menu Admin untuk sinkronisasi Spreadsheet.'
-          );
-        }
-        return;
-      }
+      const targetUrl = (overrideUrl !== undefined ? overrideUrl : scriptUrl).trim() || DEFAULT_APPS_SCRIPT_URL;
 
       setIsSyncing(true);
       try {
@@ -124,12 +109,14 @@ export default function App() {
           notify(
             'success',
             'Sinkronisasi berhasil',
-            'Seluruh sheet Google Spreadsheet telah diperbarui.'
+            'Seluruh data terbaru berhasil dimuat dari Google Spreadsheet API.'
           );
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal terhubung ke Google Apps Script.';
-        notify('error', 'Sinkronisasi gagal', msg);
+        const msg = err instanceof Error ? err.message : 'Gagal terhubung ke Google Apps Script API.';
+        if (!silent) {
+          notify('error', 'Sinkronisasi gagal', msg);
+        }
       } finally {
         setIsSyncing(false);
       }
@@ -138,27 +125,12 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (scriptUrl) {
-      void handleSync(scriptUrl, true);
-    }
+    void handleSync(scriptUrl, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Realtime cross-tab sync via browser storage event
+  // Realtime background GET sync with Google Spreadsheet API
   useEffect(() => {
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === LOCAL_DB_KEY && e.newValue) {
-        setDb(loadLocalDatabase());
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  // Realtime background sync with Google Spreadsheet (tanpa perlu re-deploy)
-  useEffect(() => {
-    if (!scriptUrl) return;
-
     const tryBackgroundSync = () => {
       if (
         document.visibilityState !== 'visible' ||
@@ -187,12 +159,8 @@ export default function App() {
     };
   }, [scriptUrl, isTextEditMode, isSubmitting, handleSync]);
 
-  const updateDbLocally = useCallback((updater: (prev: DatabaseState) => DatabaseState) => {
-    setDb((prev) => {
-      const next = updater(prev);
-      saveLocalDatabase(next);
-      return next;
-    });
+  const updateDbState = useCallback((updater: (prev: DatabaseState) => DatabaseState) => {
+    setDb((prev) => updater(prev));
   }, []);
 
   const handleNavigate = (nextRoute: PageRoute) => {
@@ -223,13 +191,11 @@ export default function App() {
       user.Status_Sekolah !== updatedUser.Status_Sekolah ||
       user.Kecamatan !== updatedUser.Kecamatan;
 
-    if (profileChanged) {
+      if (profileChanged) {
       setIsSubmitting(true);
       try {
-        if (scriptUrl) {
-          await postToAppsScript(scriptUrl, 'upsertUserSatpen', updatedUser);
-        }
-        updateDbLocally((prev) => ({
+        await postToAppsScript(scriptUrl, 'upsertUserSatpen', updatedUser);
+        updateDbState((prev) => ({
           ...prev,
           usersSatpen: prev.usersSatpen.map((u) =>
             u.NPSN.trim() === updatedUser.NPSN.trim() ? updatedUser : u
@@ -238,7 +204,7 @@ export default function App() {
       } catch (err) {
         notify(
           'warning',
-          'Login berhasil, namun sinkron profil tertunda',
+          'Login berhasil, namun sinkron profil ke API gagal',
           err instanceof Error ? err.message : undefined
         );
       } finally {
@@ -272,10 +238,8 @@ export default function App() {
     };
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertUserSatpen', updatedUser);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'upsertUserSatpen', updatedUser);
+      updateDbState((prev) => ({
         ...prev,
         usersSatpen: prev.usersSatpen.map((u) =>
           u.NPSN.trim() === updatedUser.NPSN.trim() ? updatedUser : u
@@ -337,11 +301,6 @@ export default function App() {
     if (Object.keys(patch).length === 0) return;
     pendingPatchRef.current = {};
 
-    if (!scriptUrl) {
-      setTextSaveStatus('saved');
-      return;
-    }
-
     isRemotePushingRef.current = true;
     setTextSaveStatus('saving');
     try {
@@ -350,15 +309,14 @@ export default function App() {
     } catch (err) {
       setTextSaveStatus('error');
       notify(
-        'warning',
-        'Tersimpan lokal, sinkron Spreadsheet tertunda',
+        'error',
+        'Gagal menyimpan perubahan teks ke API',
         err instanceof Error
-          ? `${err.message} Pastikan kode Code.gs v2.0 sudah ditempel & di-deploy.`
-          : 'Pastikan URL & kode Code.gs terbaru sudah aktif.'
+          ? `${err.message} Pastikan kode Code.gs v2.0 sudah aktif di Apps Script.`
+          : 'Pastikan URL Google Apps Script Web App aktif.'
       );
     } finally {
       isRemotePushingRef.current = false;
-      // Jika ada perubahan baru yang masuk saat request berlangsung, segera kirim lagi
       if (Object.keys(pendingPatchRef.current).length > 0) {
         saveDebounceRef.current = window.setTimeout(() => {
           void flushPendingSettingsPatch();
@@ -371,8 +329,8 @@ export default function App() {
     (patch: Partial<AppSettings>, immediate = false) => {
       if (!isAdminLoggedIn) return;
 
-      // 1. Simpan instan ke state + localStorage (0ms realtime)
-      updateDbLocally((prev) => ({
+      // 1. Update tampilan UI secara instan
+      updateDbState((prev) => ({
         ...prev,
         settings: {
           ...prev.settings,
@@ -380,13 +338,7 @@ export default function App() {
         },
       }));
 
-      // 2. Jika belum terhubung Spreadsheet, langsung tandai tersimpan
-      if (!scriptUrl) {
-        setTextSaveStatus('saved');
-        return;
-      }
-
-      // 3. Gabungkan patch & kirim otomatis ke Google Spreadsheet (debounced / langsung)
+      // 2. Kirim otomatis ke API online Google Apps Script (POST text/plain)
       pendingPatchRef.current = {
         ...pendingPatchRef.current,
         ...patch,
@@ -406,7 +358,7 @@ export default function App() {
         }, 450);
       }
     },
-    [isAdminLoggedIn, scriptUrl, updateDbLocally, flushPendingSettingsPatch]
+    [isAdminLoggedIn, updateDbState, flushPendingSettingsPatch]
   );
 
   // Flush sisa sinkronisasi teks jika user keluar/reload tab
@@ -439,7 +391,7 @@ export default function App() {
         notify(
           'info',
           'Mode Edit Teks Aktif',
-          'Klik tulisan mana saja di halaman. Setiap perubahan langsung tersimpan otomatis secara realtime.'
+          'Klik tulisan mana saja di halaman. Setiap perubahan langsung tersimpan online ke Google Spreadsheet.'
         );
       }
     },
@@ -454,34 +406,15 @@ export default function App() {
     notify(
       'info',
       'Mode Edit Teks Aktif',
-      'Klik langsung tulisan mana saja di halaman ini. Perubahan tersimpan otomatis secara realtime.'
+      'Klik langsung tulisan mana saja di halaman ini. Perubahan tersimpan online secara realtime.'
     );
   };
 
-  // 2-Way Mutations
+  // Online 2-Way API Mutations (GET/POST Google Apps Script)
   const handleSaveScriptUrl = async (newUrl: string) => {
-    const cleaned = newUrl.trim();
-    saveScriptUrl(cleaned);
+    const cleaned = newUrl.trim() || DEFAULT_APPS_SCRIPT_URL;
     setScriptUrl(cleaned);
-    if (!cleaned) {
-      notify(
-        'info',
-        'Mode Demo Lokal aktif',
-        'URL Apps Script dikosongkan. Menggunakan penyimpanan lokal.'
-      );
-      return;
-    }
     await handleSync(cleaned, false);
-  };
-
-  const handleResetDemoData = () => {
-    const fresh = resetLocalDatabase();
-    setDb(fresh);
-    notify(
-      'success',
-      'Data contoh lokal dipulihkan',
-      'Seluruh data sampel KB, TK, SD, SMP, PKBM, SKB dan Tracing telah direset.'
-    );
   };
 
   const handleSaveSettings = async (newSettings: AppSettings) => {
@@ -489,36 +422,28 @@ export default function App() {
       notify('error', 'Akses ditolak', 'Hanya Admin yang dapat mengubah pengaturan tampilan.');
       return;
     }
-    // Optimistic local save agar tampilan langsung tersimpan
-    updateDbLocally((prev) => ({
-      ...prev,
-      settings: {
-        ...newSettings,
-        site_texts: newSettings.site_texts ?? prev.settings.site_texts ?? {},
-      },
-    }));
 
-    if (!scriptUrl) {
-      notify(
-        'success',
-        'Pengaturan tampilan & video disimpan',
-        'Perubahan tersimpan otomatis di penyimpanan lokal.'
-      );
-      return;
-    }
+    const mergedSettings: AppSettings = {
+      ...newSettings,
+      site_texts: newSettings.site_texts ?? db.settings.site_texts ?? {},
+    };
 
     setIsSubmitting(true);
     try {
-      await postToAppsScript(scriptUrl, 'updateSettings', newSettings);
+      await postToAppsScript(scriptUrl, 'updateSettings', mergedSettings);
+      updateDbState((prev) => ({
+        ...prev,
+        settings: mergedSettings,
+      }));
       notify(
         'success',
         'Pengaturan tampilan & video disimpan',
-        'Tersimpan realtime ke sheet Settings Google Spreadsheet.'
+        'Tersimpan online ke sheet Settings Google Spreadsheet.'
       );
     } catch (err) {
       notify(
-        'warning',
-        'Tersimpan lokal, gagal sinkron Spreadsheet',
+        'error',
+        'Gagal menyimpan pengaturan ke API',
         err instanceof Error
           ? `${err.message} Pastikan kode Code.gs v2.0 sudah ditempel & di-deploy.`
           : undefined
@@ -558,10 +483,8 @@ export default function App() {
     if (!isAdminLoggedIn) return false;
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertUserSatpen', user);
-      }
-      updateDbLocally((prev) => {
+      await postToAppsScript(scriptUrl, 'upsertUserSatpen', user);
+      updateDbState((prev) => {
         const exists = prev.usersSatpen.some((u) => u.NPSN.trim() === user.NPSN.trim());
         const usersSatpen = exists
           ? prev.usersSatpen.map((u) => (u.NPSN.trim() === user.NPSN.trim() ? user : u))
@@ -582,10 +505,8 @@ export default function App() {
     if (!isAdminLoggedIn) return;
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteUserSatpen', { NPSN: npsn });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteUserSatpen', { NPSN: npsn });
+      updateDbState((prev) => ({
         ...prev,
         usersSatpen: prev.usersSatpen.filter((u) => u.NPSN.trim() !== npsn.trim()),
       }));
@@ -601,10 +522,8 @@ export default function App() {
     if (!isAdminLoggedIn) return false;
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'batchImportUsers', { users });
-      }
-      updateDbLocally((prev) => {
+      await postToAppsScript(scriptUrl, 'batchImportUsers', { users });
+      updateDbState((prev) => {
         const map = new Map<string, UserSatpen>();
         prev.usersSatpen.forEach((u) => map.set(u.NPSN.trim(), u));
         users.forEach((u) => map.set(u.NPSN.trim(), u));
@@ -613,7 +532,7 @@ export default function App() {
       notify(
         'success',
         `${users.length} akun Satpen berhasil diimpor`,
-        scriptUrl ? 'Tersimpan otomatis ke sheet Users_Satpen.' : 'Tersimpan ke database lokal.'
+        'Tersimpan online ke sheet Users_Satpen Google Spreadsheet.'
       );
       return true;
     } catch (err) {
@@ -638,10 +557,8 @@ export default function App() {
       ...data,
     };
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'addTimDigitalisasi', record);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'addTimDigitalisasi', record);
+      updateDbState((prev) => ({
         ...prev,
         timDigitalisasi: [...prev.timDigitalisasi, record],
       }));
@@ -658,10 +575,8 @@ export default function App() {
   const handleDeleteTim = async (id: string) => {
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteTimDigitalisasi', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteTimDigitalisasi', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         timDigitalisasi: prev.timDigitalisasi.filter((t) => t.ID !== id),
       }));
@@ -687,17 +602,15 @@ export default function App() {
       ...data,
     };
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'addKontenMpi', record);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'addKontenMpi', record);
+      updateDbState((prev) => ({
         ...prev,
         kontenMpi: [...prev.kontenMpi, record],
       }));
       notify(
         'success',
         'Konten MPI berhasil dikirim',
-        'Karya langsung tayang di Dashboard Sekolah dan Katalog Publik MPI.'
+        'Karya tersimpan online dan tayang di Dashboard Sekolah & Katalog Publik MPI.'
       );
       return true;
     } catch (err) {
@@ -711,10 +624,8 @@ export default function App() {
   const handleDeleteMpi = async (id: string) => {
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteKontenMpi', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteKontenMpi', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         kontenMpi: prev.kontenMpi.filter((m) => m.ID !== id),
       }));
@@ -740,17 +651,15 @@ export default function App() {
       ...data,
     };
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'addKontenPembelajaran', record);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'addKontenPembelajaran', record);
+      updateDbState((prev) => ({
         ...prev,
         kontenPembelajaran: [...prev.kontenPembelajaran, record],
       }));
       notify(
         'success',
         'Konten Pembelajaran berhasil dikirim',
-        'Konten langsung tampil di Dashboard Sekolah dan Katalog Publik.'
+        'Konten tersimpan online dan tampil di Dashboard Sekolah & Katalog Publik.'
       );
       return true;
     } catch (err) {
@@ -768,10 +677,8 @@ export default function App() {
   const handleDeleteKonten = async (id: string) => {
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteKontenPembelajaran', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteKontenPembelajaran', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         kontenPembelajaran: prev.kontenPembelajaran.filter((k) => k.ID !== id),
       }));
@@ -798,10 +705,8 @@ export default function App() {
       ...data,
     };
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertDataSop', record);
-      }
-      updateDbLocally((prev) => {
+      await postToAppsScript(scriptUrl, 'upsertDataSop', record);
+      updateDbState((prev) => {
         const exists = prev.dataSop.some((s) => s.ID === record.ID);
         return {
           ...prev,
@@ -823,10 +728,8 @@ export default function App() {
   const handleDeleteSop = async (id: string) => {
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteDataSop', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteDataSop', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         dataSop: prev.dataSop.filter((s) => s.ID !== id),
       }));
@@ -839,7 +742,6 @@ export default function App() {
   };
 
   // Manual Data Bantuan CRUD (PID, Laptop, Hardisk Eksternal, Bantuan Lainnya)
-  // Automatically registers newly added items into Admin's Tracing Barang Bantuan list
   const handleSaveBantuan = async (data: BantuanPayload, editId?: string): Promise<boolean> => {
     if (!currentSatpen) return false;
     setIsSubmitting(true);
@@ -892,13 +794,11 @@ export default function App() {
       : null;
 
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertDataBantuan', record);
-        if (newTracing) {
-          await postToAppsScript(scriptUrl, 'upsertTracingBantuan', newTracing);
-        }
+      await postToAppsScript(scriptUrl, 'upsertDataBantuan', record);
+      if (newTracing) {
+        await postToAppsScript(scriptUrl, 'upsertTracingBantuan', newTracing);
       }
-      updateDbLocally((prev) => {
+      updateDbState((prev) => {
         const exists = prev.dataBantuan.some((b) => b.ID === record.ID);
         const dataBantuan = exists
           ? prev.dataBantuan.map((b) => (b.ID === record.ID ? record : b))
@@ -948,10 +848,8 @@ export default function App() {
   const handleDeleteBantuan = async (id: string) => {
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteDataBantuan', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteDataBantuan', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         dataBantuan: prev.dataBantuan.filter((b) => b.ID !== id),
       }));
@@ -991,10 +889,8 @@ export default function App() {
       ],
     };
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertTracingBantuan', record);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'upsertTracingBantuan', record);
+      updateDbState((prev) => ({
         ...prev,
         tracingBantuan: [...prev.tracingBantuan, record],
       }));
@@ -1050,10 +946,8 @@ export default function App() {
     };
 
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'upsertTracingBantuan', updated);
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'upsertTracingBantuan', updated);
+      updateDbState((prev) => ({
         ...prev,
         tracingBantuan: prev.tracingBantuan.map((t) => (t.ID === id ? updated : t)),
       }));
@@ -1082,10 +976,8 @@ export default function App() {
     }
     setIsSubmitting(true);
     try {
-      if (scriptUrl) {
-        await postToAppsScript(scriptUrl, 'deleteTracingBantuan', { ID: id });
-      }
-      updateDbLocally((prev) => ({
+      await postToAppsScript(scriptUrl, 'deleteTracingBantuan', { ID: id });
+      updateDbState((prev) => ({
         ...prev,
         tracingBantuan: prev.tracingBantuan.filter((t) => t.ID !== id),
       }));
@@ -1181,7 +1073,6 @@ export default function App() {
             onSaveSettingText={handleSaveSettingText}
             onSync={() => void handleSync()}
             onSaveScriptUrl={handleSaveScriptUrl}
-            onResetDemoData={handleResetDemoData}
             onSaveSettings={handleSaveSettings}
             onUpsertUser={handleUpsertUser}
             onDeleteUser={handleDeleteUser}

@@ -307,7 +307,7 @@ export function HomeView({
             <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 lg:border-t-0 lg:border-l lg:pl-6 lg:pt-0">
               <div className="text-xs text-slate-500">
                 <span className="font-medium text-slate-700">
-                  {isConnectedToSheets ? 'Terhubung Google Sheets' : 'Mode Demo Lokal'}
+                  {isConnectedToSheets ? 'Terhubung API Google Sheets' : 'API Google Sheets'}
                 </span>
               </div>
               <button

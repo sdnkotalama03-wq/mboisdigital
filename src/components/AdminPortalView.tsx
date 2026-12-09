@@ -39,6 +39,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { DEFAULT_HERO_BG, DEFAULT_HERO_SLIDES, DEFAULT_LOGO_URL } from '../data/seedData';
+import { DEFAULT_APPS_SCRIPT_URL } from '../services/sheetsApi';
 import {
   AppSettings,
   DatabaseState,
@@ -89,7 +90,6 @@ interface AdminPortalViewProps {
   ) => Promise<void>;
   onSync: () => void;
   onSaveScriptUrl: (url: string) => Promise<void>;
-  onResetDemoData: () => void;
   onSaveSettings: (settings: AppSettings) => Promise<void>;
   onUpsertUser: (user: UserSatpen) => Promise<boolean>;
   onDeleteUser: (npsn: string) => Promise<void>;
@@ -129,7 +129,6 @@ export function AdminPortalView({
   onSaveSettingText,
   onSync,
   onSaveScriptUrl,
-  onResetDemoData,
   onSaveSettings,
   onUpsertUser,
   onDeleteUser,
@@ -745,9 +744,7 @@ export function AdminPortalView({
           <div className="mt-4 hidden rounded-xl border border-slate-200 bg-white p-4 lg:block">
             <p className="text-xs font-semibold text-slate-900">Sumber Basis Data</p>
             <p className="mt-1 text-xs text-slate-600">
-              {scriptUrl
-                ? 'Terhubung 2 arah ke Google Spreadsheet Web App.'
-                : 'Berjalan dalam Mode Demo Lokal (localStorage).'}
+              Terhubung online 2 arah ke Google Apps Script Web App API.
             </p>
             <button
               type="button"
@@ -1783,8 +1780,8 @@ export function AdminPortalView({
                     <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
                       Aktifkan Mode Edit Teks Langsung untuk mengklik dan mengubah tulisan mana saja
                       di seluruh halaman tanpa mengubah fungsi fitur apa pun. Setiap perubahan
-                      langsung tersimpan otomatis secara realtime ke penyimpanan lokal & Google
-                      Spreadsheet tanpa perlu deploy ulang.
+                      langsung tersimpan otomatis secara realtime ke Google Spreadsheet via API
+                      online tanpa perlu deploy ulang.
                     </p>
                   </div>
                   <div className="flex flex-col items-start gap-2 sm:items-end shrink-0">
@@ -1804,14 +1801,12 @@ export function AdminPortalView({
                     </button>
                     <p className="text-[11px] font-medium text-slate-500">
                       {textSaveStatus === 'saving'
-                        ? 'Menyimpan perubahan otomatis...'
+                        ? 'Menyimpan ke API Spreadsheet...'
                         : textSaveStatus === 'saved'
-                          ? scriptUrl
-                            ? 'Tersimpan otomatis ke Google Spreadsheet'
-                            : 'Tersimpan otomatis secara realtime'
+                          ? 'Tersimpan online ke Google Spreadsheet'
                           : textSaveStatus === 'error'
-                            ? 'Tersimpan lokal (periksa koneksi Spreadsheet)'
-                            : 'Status: Auto-save realtime aktif'}
+                            ? 'Gagal sinkron API (periksa koneksi)'
+                            : 'Status: Auto-save realtime API aktif'}
                     </p>
                   </div>
                 </div>
@@ -2447,14 +2442,13 @@ export function AdminPortalView({
               {/* URL Configuration */}
               <div className="rounded-xl border border-slate-200 bg-white p-6">
                 <h2 className="font-display text-lg font-bold text-slate-900">
-                  Konfigurasi URL Google Apps Script (Sinkronisasi 2 Arah)
+                  Konfigurasi URL Google Apps Script (API Online 2 Arah)
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Tempel URL Web App deployment (
-                  <code className="font-mono">https://script.google.com/macros/s/.../exec</code>)
-                  untuk menghubungkan aplikasi secara langsung ke Google Spreadsheet Anda. Jika
-                  dikosongkan, aplikasi berjalan dalam mode demo lokal (
-                  <code className="font-mono">localStorage</code>).
+                  Seluruh pembacaan data (GET) dan penyimpanan data (POST{' '}
+                  <code className="font-mono">text/plain</code>) terhubung langsung ke URL Web App
+                  Google Apps Script berikut. Anda dapat mengganti URL deployment kapan saja atau
+                  kembali ke URL API default.
                 </p>
 
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -2462,7 +2456,7 @@ export function AdminPortalView({
                     type="text"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                    placeholder={DEFAULT_APPS_SCRIPT_URL}
                     className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
                   />
                   <button
@@ -2472,30 +2466,32 @@ export function AdminPortalView({
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                    <span>Simpan & Sinkronkan</span>
+                    <span>Terapkan & Sinkronkan</span>
                   </button>
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-xs">
-                  {scriptUrl && (
+                  {scriptUrl !== DEFAULT_APPS_SCRIPT_URL && (
                     <button
                       type="button"
                       onClick={() => {
-                        setUrlInput('');
-                        onSaveScriptUrl('');
+                        setUrlInput(DEFAULT_APPS_SCRIPT_URL);
+                        void onSaveScriptUrl(DEFAULT_APPS_SCRIPT_URL);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
                     >
-                      <span>Beralih ke Mode Demo Lokal</span>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Gunakan URL Default API</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={onResetDemoData}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+                    onClick={onSync}
+                    disabled={isSyncing}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Reset Data Contoh Lokal</span>
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>Muat Ulang Data API</span>
                   </button>
                 </div>
               </div>

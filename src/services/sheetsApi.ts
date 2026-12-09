@@ -25,55 +25,28 @@ import {
   UserSatpen,
 } from '../types/mbois';
 
-export const LOCAL_DB_KEY = 'mbois_digital_local_db_v1';
-const SCRIPT_URL_KEY = 'mbois_digital_apps_script_url';
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbw4skThMtfpRrFea48y3pcqKh5xaezTT2wQ0r4SkNfqM8nZc8tqBM-y9092ch3sjmw6xg/exec';
 
-export function getSavedScriptUrl(): string {
-  try {
-    const stored = localStorage.getItem(SCRIPT_URL_KEY);
-    if (stored !== null) return stored.trim();
-    const envUrl = import.meta.env.VITE_APPS_SCRIPT_URL;
-    return typeof envUrl === 'string' ? envUrl.trim() : '';
-  } catch {
-    return '';
+export function getActiveScriptUrl(): string {
+  const envUrl = import.meta.env.VITE_APPS_SCRIPT_URL;
+  if (typeof envUrl === 'string' && envUrl.trim()) {
+    return envUrl.trim();
   }
+  return DEFAULT_APPS_SCRIPT_URL;
 }
 
-export function saveScriptUrl(url: string): void {
-  try {
-    localStorage.setItem(SCRIPT_URL_KEY, url.trim());
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadLocalDatabase(): DatabaseState {
-  try {
-    const raw = localStorage.getItem(LOCAL_DB_KEY);
-    if (!raw) {
-      localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(DEFAULT_DATABASE));
-      return structuredClone(DEFAULT_DATABASE);
-    }
-    const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    const normalized = normalizeDatabase(parsed, true);
-    return normalized;
-  } catch {
-    return structuredClone(DEFAULT_DATABASE);
-  }
-}
-
-export function saveLocalDatabase(db: DatabaseState): void {
-  try {
-    localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(db));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function resetLocalDatabase(): DatabaseState {
-  const fresh = structuredClone(DEFAULT_DATABASE);
-  saveLocalDatabase(fresh);
-  return fresh;
+export function createInitialDatabase(): DatabaseState {
+  return {
+    settings: structuredClone(DEFAULT_DATABASE.settings),
+    usersSatpen: [],
+    timDigitalisasi: [],
+    kontenMpi: [],
+    kontenPembelajaran: [],
+    dataSop: [],
+    dataBantuan: [],
+    tracingBantuan: [],
+  };
 }
 
 export function normalizeJenjangValue(val: unknown): Jenjang {
@@ -433,9 +406,12 @@ export function normalizeDatabase(
   };
 }
 
-export async function fetchFromAppsScript(scriptUrl: string): Promise<DatabaseState> {
-  const separator = scriptUrl.includes('?') ? '&' : '?';
-  const url = `${scriptUrl}${separator}action=getAll&t=${Date.now()}`;
+export async function fetchFromAppsScript(
+  scriptUrl: string = DEFAULT_APPS_SCRIPT_URL
+): Promise<DatabaseState> {
+  const endpoint = scriptUrl.trim() || DEFAULT_APPS_SCRIPT_URL;
+  const separator = endpoint.includes('?') ? '&' : '?';
+  const url = `${endpoint}${separator}action=getAll&t=${Date.now()}`;
   const response = await fetch(url, {
     method: 'GET',
     redirect: 'follow',
@@ -455,17 +431,16 @@ export async function fetchFromAppsScript(scriptUrl: string): Promise<DatabaseSt
     throw new Error(json.message || 'Terjadi kesalahan pada Google Apps Script.');
   }
 
-  const normalized = normalizeDatabase(json.data || {}, false);
-  saveLocalDatabase(normalized);
-  return normalized;
+  return normalizeDatabase(json.data || {}, false);
 }
 
 export async function postToAppsScript(
-  scriptUrl: string,
+  scriptUrl: string = DEFAULT_APPS_SCRIPT_URL,
   action: string,
   payload: unknown
 ): Promise<{ status: string; message?: string }> {
-  const response = await fetch(scriptUrl, {
+  const endpoint = scriptUrl.trim() || DEFAULT_APPS_SCRIPT_URL;
+  const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'follow',
     headers: {

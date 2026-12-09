@@ -514,15 +514,17 @@ export function AdminTextEditor({
 
   const statusLabel = useMemo(() => {
     if (textSaveStatus === 'saving') {
-      return isConnectedToSheets ? 'Menyimpan otomatis ke Spreadsheet...' : 'Menyimpan otomatis...';
+      return 'Menyimpan ke API Spreadsheet...';
     }
     if (textSaveStatus === 'error') {
-      return 'Tersimpan lokal (cek koneksi Spreadsheet)';
+      return 'Gagal sinkron API (periksa koneksi)';
     }
     if (textSaveStatus === 'saved') {
-      return isConnectedToSheets ? 'Tersimpan otomatis ke Spreadsheet' : 'Tersimpan otomatis';
+      return isConnectedToSheets
+        ? 'Tersimpan online ke Spreadsheet'
+        : 'Tersimpan online';
     }
-    return 'Auto-save realtime aktif';
+    return 'Auto-save realtime API aktif';
   }, [textSaveStatus, isConnectedToSheets]);
 
   // Strictly hidden for non-Admin users
